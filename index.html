@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KAMLA 3D — Haveli Escape</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: #030101; color: #f2e8e8; font-family: system-ui, sans-serif; overflow: hidden; }
+    #hud {
+      position: fixed; inset: 0; pointer-events: none;
+      display: flex; flex-direction: column; justify-content: space-between; padding: 16px;
+    }
+    .row { display: flex; justify-content: space-between; gap: 12px; font-weight: 700; text-shadow: 0 2px 10px #000; }
+    #msg { text-align: center; font-size: 18px; color: #ffd166; min-height: 28px; text-shadow: 0 2px 10px #000; }
+    #dangerBar {
+      width: 240px; height: 10px; background: rgba(255,255,255,0.14); border-radius: 999px; overflow: hidden; margin-top: 6px;
+    }
+    #dangerFill { width: 0%; height: 100%; background: linear-gradient(90deg, #ff6b00, #ff0000); transition: width 0.08s; }
+    #crosshair {
+      position: fixed; left: 50%; top: 50%; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px;
+      border-radius: 50%; border: 1.5px solid rgba(255,255,255,0.85); pointer-events: none;
+    }
+    #overlay {
+      position: fixed; inset: 0; background: rgba(5,0,0,0.94);
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      text-align: center; padding: 24px; gap: 14px; z-index: 20;
+    }
+    button {
+      padding: 12px 28px; font-size: 16px; font-weight: 700; cursor: pointer;
+      background: #8a0c0c; color: #fff; border: 1px solid #ff3b3b; border-radius: 6px;
+    }
+    #jumpscare {
+      position: fixed; inset: 0; background: #190000; display: none;
+      align-items: center; justify-content: center; z-index: 30;
+    }
+    #jumpscare .face {
+      width: 290px; height: 360px; border-radius: 48% 48% 42% 42%;
+      background: radial-gradient(circle at 50% 35%, #f7ecec, #5e2c2c 70%, #140202);
+      box-shadow: 0 0 120px #ff0000; position: relative; animation: shake 0.06s infinite;
+    }
+    .eye { position: absolute; top: 118px; width: 44px; height: 26px; background: #ff0000; border-radius: 50%; box-shadow: 0 0 24px #f00; }
+    .eye.l { left: 58px; } .eye.r { right: 58px; }
+    .mouth { position: absolute; bottom: 56px; left: 50%; transform: translateX(-50%); width: 106px; height: 118px; background: #070000; border-radius: 50%; border: 5px solid #800; }
+    @keyframes shake { 0%,100%{transform:translate(0,0) scale(1)} 25%{transform:translate(-14px,8px) scale(1.04)} 75%{transform:translate(14px,-8px) scale(1.04)} }
+  </style>
+</head>
+<body>
+  <div id="crosshair"></div>
+  <div id="hud">
+    <div class="row">
+      <div>
+        <div id="items">Ritual Items: 0 / 4</div>
+        <div id="dangerBar"><div id="dangerFill"></div></div>
+      </div>
+      <div style="text-align:right;">
+        <div id="state">Status: Safe</div>
+        <div id="hint" style="font-size:13px;color:#ccc;">WASD Move • Shift Sprint • E Door/Item • H Hide • F Torch • R Boost</div>
+      </div>
+    </div>
+    <div id="msg"></div>
+  </div>
+  <div id="jumpscare"><div class="face"><div class="eye l"></div><div class="eye r"></div><div class="mouth"></div></div></div>
+  <div id="overlay">
+    <h1 style="color:#ff2e2e;letter-spacing:4px;">KAMLA 3D HAVELI</h1>
+    <p style="max-width:540px;line-height:1.65;color:#d6c8c8;">
+      Collect all <b>4 Ritual Items</b> inside the haunted haveli and head to the <b>Escape Gate</b> marked by the pulsing <b>Red Light</b>.<br>
+      Once all items are collected, approaching the gate opens it automatically.<br>
+      Use doors (<b>E</b>) to slip away — if <b>Kamla</b> catches you, she kills you instantly.
+    </p>
+    <button id="playBtn">ENTER HAVELI</button>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'https://unpkg.com/three@0.160.0/build/three.module.js';
+
+    const scene = new THREE.Scene();
+    scene.fog = new THREE.FogExp2(0x070303, 0.036);
+
+    const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.1, 140);
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(innerWidth, innerHeight);
+    renderer.shadowMap.enabled = true;
+    document.body.appendChild(renderer.domElement);
+
+    const TILE = 4.2;
+    // 1=wall, 0=floor, 2=ritual item, 3=escape gate, 4=hide spot, 5=door
+    const map = [
+      [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+      [1,0,0,0,0,5,0,0,0,1,0,0,0,0,0,5,0,0,0,0,0,0,2,1],
+      [1,0,4,0,0,1,0,1,0,1,0,1,1,1,0,1,0,1,1,1,1,0,0,1],
+      [1,0,0,0,0,1,0,1,0,5,0,0,0,1,0,1,0,0,0,4,1,0,1,1],
+      [1,1,5,1,1,1,0,1,1,1,1,1,0,1,0,5,0,1,0,0,5,0,0,1],
+      [1,0,0,0,0,0,0,0,0,0,0,1,0,0,0,1,0,1,1,1,1,1,0,1],
+      [1,0,1,1,1,0,1,1,5,1,0,1,1,1,0,1,0,0,0,0,0,0,0,1],
+      [1,0,1,2,1,0,1,0,0,1,0,0,0,1,0,1,1,5,1,1,1,0,1,1],
+      [1,0,5,0,1,0,1,0,4,1,1,5,1,1,0,0,0,0,0,0,1,0,0,1],
+      [1,0,1,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,0,1,1,1,0,1],
+      [1,0,1,1,1,1,5,1,1,1,0,1,1,1,0,5,0,0,0,0,0,5,0,1],
+      [1,0,0,0,0,0,0,0,0,1,0,1,2,1,0,1,0,1,1,1,0,1,0,1],
+      [1,1,1,0,1,1,1,1,0,1,0,1,0,1,0,1,0,1,4,1,0,1,0,1],
+      [1,0,0,0,0,0,0,1,0,5,0,0,0,0,0,1,0,0,0,0,0,1,0,1],
+      [1,0,1,1,1,5,0,1,0,1,1,5,1,1,0,1,1,1,5,1,0,5,0,1],
+      [1,0,1,4,1,0,0,0,0,0,0,0,0,1,0,0,0,0,0,1,0,1,0,1],
+      [1,0,1,0,1,0,1,1,1,1,1,1,0,1,1,1,0,1,0,1,0,1,0,1],
+      [1,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,1,0,0,0,0,0,1],
+      [1,1,5,1,1,1,0,1,1,0,1,1,1,5,1,1,0,1,1,1,1,5,1,1],
+      [1,2,0,0,0,1,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,3,1],
+      [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+    ];
+
+    const wallBoxes = [];
+    const doors = [];
+    const pickups = [];
+    const hideSpots = [];
+    let gateMesh = null;
+    let gateLight = null;
+    let gateBeacon = null;
+    let gateOpened = false;
+
+    const wallGeo = new THREE.BoxGeometry(TILE, 4.2, TILE);
+    const wallMat = new THREE.MeshStandardMaterial({ color: 0x2a1815, roughness: 0.92 });
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(map[0].length * TILE, map.length * TILE),
+      new THREE.MeshStandardMaterial({ color: 0x130d0c, roughness: 0.95 })
+    );
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.set((map[0].length * TILE) / 2 - TILE / 2, 0, (map.length * TILE) / 2 - TILE / 2);
+    floor.receiveShadow = true;
+    scene.add(floor);
+
+    for (let r = 0; r < map.length; r++) {
+      for (let c = 0; c < map[0].length; c++) {
+        const x = c * TILE, z = r * TILE, v = map[r][c];
+        if (v === 1) {
+          const m = new THREE.Mesh(wallGeo, wallMat);
+          m.position.set(x, 2.1, z);
+          scene.add(m);
+          wallBoxes.push(new THREE.Box3().setFromCenterAndSize(m.position, new THREE.Vector3(TILE, 4.2, TILE)));
+        } else if (v === 5) {
+          const door = new THREE.Mesh(
+            new THREE.BoxGeometry(TILE * 0.95, 3.6, 0.45),
+            new THREE.MeshStandardMaterial({ color: 0x5c2b16, roughness: 0.7 })
+          );
+          door.position.set(x, 1.8, z);
+          scene.add(door);
+          doors.push({ mesh: door, open: false, pos: new THREE.Vector3(x, 1.8, z) });
+        } else if (v === 2) {
+          const item = new THREE.Mesh(
+            new THREE.OctahedronGeometry(0.55),
+            new THREE.MeshStandardMaterial({ color: 0xffc83b, emissive: 0x7a3b00 })
+          );
+          item.position.set(x, 1.2, z);
+          scene.add(item);
+          pickups.push({ mesh: item, collected: false });
+        } else if (v === 3) {
+          gateMesh = new THREE.Mesh(
+            new THREE.BoxGeometry(TILE * 0.95, 3.9, 0.8),
+            new THREE.MeshStandardMaterial({ color: 0x450505, emissive: 0xaa0000, emissiveIntensity: 0.9 })
+          );
+          gateMesh.position.set(x, 1.95, z);
+          scene.add(gateMesh);
+
+          gateBeacon = new THREE.Mesh(
+            new THREE.SphereGeometry(0.55, 16, 16),
+            new THREE.MeshBasicMaterial({ color: 0xff1111 })
+          );
+          gateBeacon.position.set(x, 4.3, z);
+          scene.add(gateBeacon);
+
+          gateLight = new THREE.PointLight(0xff0000, 18, 26, 1.2);
+          gateLight.position.set(x, 3.6, z);
+          scene.add(gateLight);
+        } else if (v === 4) {
+          const spot = new THREE.Mesh(
+            new THREE.BoxGeometry(1.5, 2.8, 1.5),
+            new THREE.MeshStandardMaterial({ color: 0x3b2214 })
+          );
+          spot.position.set(x, 1.4, z);
+          scene.add(spot);
+          hideSpots.push(spot.position.clone());
+        }
+      }
+    }
+
+    // Kamla entity
+    const kamla = new THREE.Group();
+    const robe = new THREE.Mesh(new THREE.ConeGeometry(0.95, 3.3, 12), new THREE.MeshStandardMaterial({ color: 0x6b0808 }));
+    robe.position.y = 1.65;
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.52, 14, 14), new THREE.MeshStandardMaterial({ color: 0xe8d5d5 }));
+    head.position.y = 3.55;
+    const eyeMat = new THREE.MeshBasicMaterial({ color: 0xff0000 });
+    const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.08, 8, 8), eyeMat);
+    const eyeR = new THREE.Mesh(new THREE.SphereGeometry(0.08, 8, 8), eyeMat);
+    eyeL.position.set(-0.18, 3.62, 0.45);
+    eyeR.position.set(0.18, 3.62, 0.45);
+    kamla.add(robe, head, eyeL, eyeR);
+    kamla.position.set(17 * TILE, 0, 13 * TILE);
+    scene.add(kamla);
+
+    // Strong Torch / Flashlight
+    scene.add(new THREE.AmbientLight(0x281111, 0.45));
+    const torch = new THREE.SpotLight(0xfff4dc, 42, 48, Math.PI / 4.2, 0.42, 0.85);
+    torch.castShadow = true;
+    camera.add(torch);
+    torch.target.position.set(0, 0, -1);
+    camera.add(torch.target);
+    scene.add(camera);
+
+    // Web Audio Horror Engine
+    let audioCtx = null, droneOsc = null, droneGain = null, lastBeat = 0;
+    function initAudio() {
+      if (audioCtx) return;
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      droneOsc = audioCtx.createOscillator();
+      droneGain = audioCtx.createGain();
+      droneOsc.type = 'sawtooth';
+      droneOsc.frequency.value = 46;
+      droneGain.gain.value = 0.0;
+      const filter = audioCtx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = 180;
+      droneOsc.connect(filter);
+      filter.connect(droneGain);
+      droneGain.connect(audioCtx.destination);
+      droneOsc.start();
+    }
+    function playHeartbeat(intensity) {
+      if (!audioCtx) return;
+      const now = audioCtx.currentTime;
+      const osc = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(62, now);
+      osc.frequency.exponentialRampToValueAtTime(32, now + 0.16);
+      g.gain.setValueAtTime(0.08 + intensity * 0.45, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+      osc.connect(g); g.connect(audioCtx.destination);
+      osc.start(now); osc.stop(now + 0.21);
+    }
+    function playKillScreech() {
+      if (!audioCtx) return;
+      [240, 390, 620].forEach((f, i) => {
+        const osc = audioCtx.createOscillator();
+        const g = audioCtx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(f, audioCtx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(f * 0.35, audioCtx.currentTime + 0.9);
+        g.gain.setValueAtTime(0.32 / (i + 1), audioCtx.currentTime);
+        g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.95);
+        osc.connect(g); g.connect(audioCtx.destination);
+        osc.start(); osc.stop(audioCtx.currentTime + 0.98);
+      });
+    }
+
+    let yaw = 0, pitch = 0, collected = 0, hidden = false, ended = false, awareTimer = 0, torchBoost = false;
+    const keys = {};
+    camera.position.set(1 * TILE, 1.75, 1 * TILE);
+
+    const overlay = document.getElementById('overlay');
+    const msgEl = document.getElementById('msg');
+    const itemsEl = document.getElementById('items');
+    const stateEl = document.getElementById('state');
+    const dangerFill = document.getElementById('dangerFill');
+    const jumpEl = document.getElementById('jumpscare');
+
+    document.getElementById('playBtn').onclick = () => {
+      initAudio();
+      overlay.style.display = 'none';
+      renderer.domElement.requestPointerLock?.();
+    };
+    document.addEventListener('mousemove', (e) => {
+      if (document.pointerLockElement !== renderer.domElement || ended) return;
+      yaw -= e.movementX * 0.0024;
+      pitch = Math.max(-1.15, Math.min(1.15, pitch - e.movementY * 0.0024));
+    });
+    window.addEventListener('keydown', (e) => {
+      keys[e.code] = true;
+      if (e.code === 'KeyF') torch.intensity = torch.intensity > 0 ? 0 : (torchBoost ? 65 : 42);
+      if (e.code === 'KeyR') {
+        torchBoost = !torchBoost;
+        if (torch.intensity > 0) torch.intensity = torchBoost ? 65 : 42;
+        msgEl.textContent = torchBoost ? 'Torch: TURBO BEAM (Kamla detects faster!)' : 'Torch: Normal Beam';
+      }
+      if (e.code === 'KeyH') {
+        const near = hideSpots.some(p => p.distanceTo(camera.position) < 3.2);
+        if (hidden) { hidden = false; stateEl.textContent = 'Status: Exposed'; }
+        else if (near) { hidden = true; stateEl.textContent = 'Status: Hidden'; }
+      }
+      if (e.code === 'KeyE') {
+        for (const d of doors) {
+          if (d.pos.distanceTo(camera.position) < 3.8) {
+            d.open = !d.open;
+            d.mesh.position.y = d.open ? -4.2 : 1.8;
+            msgEl.textContent = d.open ? 'Door opened' : 'Door closed';
+          }
+        }
+        for (const p of pickups) {
+          if (!p.collected && p.mesh.position.distanceTo(camera.position) < 3.2) {
+            p.collected = true; p.mesh.visible = false; collected++;
+            itemsEl.textContent = `Ritual Items: ${collected} / 4`;
+            msgEl.textContent = collected === 4
+              ? 'All items collected! Follow the RED LIGHT gate to escape!'
+              : 'Ritual item collected';
+          }
+        }
+      }
+    });
+    window.addEventListener('keyup', (e) => (keys[e.code] = false));
+
+    function collides(x, z, ignoreDoors = false) {
+      const box = new THREE.Box3(new THREE.Vector3(x - 0.6, 0, z - 0.6), new THREE.Vector3(x + 0.6, 3.2, z + 0.6));
+      if (wallBoxes.some(w => w.intersectsBox(box))) return true;
+      if (!ignoreDoors) {
+        for (const d of doors) {
+          if (!d.open) {
+            const db = new THREE.Box3().setFromCenterAndSize(d.pos, new THREE.Vector3(TILE, 4, TILE));
+            if (db.intersectsBox(box)) return true;
+          }
+        }
+      }
+      return false;
+    }
+
+    function triggerKill() {
+      if (ended) return;
+      ended = true;
+      if (droneGain) droneGain.gain.value = 0;
+      playKillScreech();
+      document.exitPointerLock?.();
+      jumpEl.style.display = 'flex';
+      setTimeout(() => {
+        jumpEl.style.display = 'none';
+        overlay.style.display = 'flex';
+        overlay.innerHTML = `<h1 style="color:#ff1e1e">KILLED BY KAMLA</h1><p>Kamla caught you inside the haveli.</p><button onclick="location.reload()">TRY AGAIN</button>`;
+      }, 1100);
+    }
+
+    function loop() {
+      requestAnimationFrame(loop);
+      if (ended) return;
+
+      const t = performance.now() * 0.005;
+      if (gateLight && gateBeacon) {
+        const pulse = 0.6 + 0.4 * Math.sin(t * 2.2);
+        gateLight.intensity = gateOpened ? 28 : 14 + pulse * 14;
+        gateBeacon.scale.setScalar(0.85 + pulse * 0.45);
+      }
+
+      camera.rotation.order = 'YXZ';
+      camera.rotation.y = yaw;
+      camera.rotation.x = pitch;
+
+      if (!hidden) {
+        const forward = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
+        const right = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+        const move = new THREE.Vector3();
+        if (keys['KeyW'] || keys['ArrowUp']) move.add(forward);
+        if (keys['KeyS'] || keys['ArrowDown']) move.sub(forward);
+        if (keys['KeyD'] || keys['ArrowRight']) move.add(right);
+        if (keys['KeyA'] || keys['ArrowLeft']) move.sub(right);
+        if (move.lengthSq() > 0) {
+          const speed = (keys['ShiftLeft'] || keys['ShiftRight']) ? 0.145 : 0.092;
+          move.normalize().multiplyScalar(speed);
+          if (!collides(camera.position.x + move.x, camera.position.z)) camera.position.x += move.x;
+          if (!collides(camera.position.x, camera.position.z + move.z)) camera.position.z += move.z;
+        }
+      }
+
+      // Auto-open escape gate when all 4 items are collected & player approaches
+      if (gateMesh && collected === 4) {
+        const gateDist = Math.hypot(camera.position.x - gateMesh.position.x, camera.position.z - gateMesh.position.z);
+        if (!gateOpened && gateDist < 7.5) {
+          gateOpened = true;
+          gateMesh.position.y = -5.5;
+          gateMesh.material.emissive.setHex(0x00aa44);
+          msgEl.textContent = 'ESCAPE GATE OPENED! Run through!';
+        }
+        if (gateOpened && gateDist < 2.6) {
+          ended = true;
+          if (droneGain) droneGain.gain.value = 0;
+          document.exitPointerLock?.();
+          overlay.style.display = 'flex';
+          overlay.innerHTML = `<h1 style="color:#4dff88">ESCAPED HAVELI</h1><p>You collected all ritual items and escaped Kamla.</p><button onclick="location.reload()">PLAY AGAIN</button>`;
+          return;
+        }
+      }
+
+      pickups.forEach(p => { if (!p.collected) p.mesh.rotation.y += 0.035; });
+
+      // Detection + Kamla AI
+      const dist = Math.hypot(kamla.position.x - camera.position.x, kamla.position.z - camera.position.z);
+      const torchSeeing = torch.intensity > 0 && dist < (torchBoost ? 36 : 26);
+      const proximityAlert = !hidden && dist < 19;
+      if (torchSeeing || proximityAlert) awareTimer = 300;
+      else if (awareTimer > 0) awareTimer--;
+
+      const chasing = awareTimer > 0 && !hidden;
+      const danger = Math.max(0, Math.min(1, 1 - dist / 28));
+      dangerFill.style.width = `${Math.round(danger * 100)}%`;
+
+      if (droneGain && audioCtx) {
+        droneGain.gain.setTargetAtTime(chasing ? 0.1 + danger * 0.28 : danger * 0.07, audioCtx.currentTime, 0.08);
+        droneOsc.frequency.setTargetAtTime(42 + danger * 64, audioCtx.currentTime, 0.08);
+      }
+      if (dist < 28 && audioCtx) {
+        const interval = Math.max(200, dist * 34);
+        if (performance.now() - lastBeat > interval) {
+          playHeartbeat(danger);
+          lastBeat = performance.now();
+        }
+      }
+
+      if (chasing) {
+        const dir = new THREE.Vector3(camera.position.x - kamla.position.x, 0, camera.position.z - kamla.position.z);
+        if (dir.lengthSq() > 0.0001) dir.normalize();
+        const speed = 0.078 + collected * 0.012;
+        if (!collides(kamla.position.x + dir.x * speed, kamla.position.z, true)) kamla.position.x += dir.x * speed;
+        if (!collides(kamla.position.x, kamla.position.z + dir.z * speed, true)) kamla.position.z += dir.z * speed;
+        kamla.lookAt(camera.position.x, 0, camera.position.z);
+        stateEl.textContent = 'Status: KAMLA HUNTING!';
+        stateEl.style.color = '#ff3b3b';
+      } else {
+        stateEl.textContent = hidden ? 'Status: Hidden' : 'Status: Searching';
+        stateEl.style.color = '#f2e8e8';
+      }
+
+      // Guaranteed kill when Kamla reaches player
+      if (!hidden && dist < 2.2) {
+        triggerKill();
+        return;
+      }
+
+      renderer.render(scene, camera);
+    }
+    loop();
+  </script>
+</body>
+</html>
